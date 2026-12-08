@@ -40,6 +40,9 @@ sys.path.insert(0, REPO)
 sys.path.insert(0, os.path.join(REPO, "demo"))
 os.chdir(REPO)
 
+import matplotlib
+matplotlib.use("Agg", force=True)
+
 import torch
 import gradio as gr
 
@@ -389,7 +392,7 @@ def run(video_path, seg_ctx, subject_idx, dset, species, progress=gr.Progress())
         raise gr.Error("Pick a target species / object from the gallery.")
     dev = _to_cuda()
 
-    stamp = str(int(time.time() * 1000))[-9:]
+    stamp = str(time.time_ns())
     seq_name = f"{species}#req{stamp}"
     work = os.path.join(OUT, stamp)
     frames_dir = os.path.join(work, "frames", seq_name)
@@ -407,6 +410,17 @@ def run(video_path, seg_ctx, subject_idx, dset, species, progress=gr.Progress())
     else:
         progress(0.1, desc="extracting frames")
         video_to_frames(video_path, frames_dir)
+
+    # Record source timing separately. Exported preview GLBs can use a different rate.
+    import cv2
+    import json
+    source = cv2.VideoCapture(video_path)
+    rate = source.get(cv2.CAP_PROP_FPS)
+    count = int(source.get(cv2.CAP_PROP_FRAME_COUNT))
+    source.release()
+    if 1 <= rate <= 240 and count == len(glob.glob(os.path.join(frames_dir, "*.png"))):
+        with open(os.path.join(work, "paw_timing.json"), "w", encoding="utf-8") as timing:
+            json.dump({"fps": rate, "frames": count}, timing)
 
     progress(0.15, desc="fetching character")
     base = d["base"]
@@ -429,7 +443,7 @@ def run(video_path, seg_ctx, subject_idx, dset, species, progress=gr.Progress())
     steps = {"dino": 0.25, "v2p": 0.45, "p2r": 0.6, "plot": 0.7, "export": 0.78, "render": 0.82}
     inference(cfg=cfg, device=dev, attention_design=cfg["model"]["attention_kwargs"],
               model=_model, pipe=_pipe, rmbg_net=_rmbg, seq_name=seq_name,
-              image_folder=frames_dir,
+              image_folder=frames_dir.replace(os.sep, "/"),
               stage_cb=lambda nm: progress(steps.get(nm, 0.6), desc=nm))
 
     out_root = os.path.join(work, "out")
@@ -464,7 +478,7 @@ def run(video_path, seg_ctx, subject_idx, dset, species, progress=gr.Progress())
         if pc:
             clip = os.path.join(work, "pose_compare.mp4"); shutil.copy2(pc, clip)
 
-    zpath = os.path.join(work, f"mocapanything_{species[:16]}.zip")
+    zpath = os.path.join(work, f"mocapanything_{species[:16]}_{stamp}.zip")
     with zipfile.ZipFile(zpath, "w", zipfile.ZIP_DEFLATED) as z:
         for f in glob.glob(os.path.join(out_root, "**", "*_pred.npy"), recursive=True):
             z.write(f, os.path.basename(f))
@@ -563,7 +577,7 @@ def run_dance(ctx, pick_idx, dset, species, progress=gr.Progress()):
     steps = {"dino": 0.3, "v2p": 0.5, "p2r": 0.65, "plot": 0.75}
     inference(cfg=cfg, device=dev, attention_design=cfg["model"]["attention_kwargs"],
               model=_model, pipe=_pipe, rmbg_net=_rmbg, seq_name=seq_name,
-              image_folder=frames_dir,
+              image_folder=frames_dir.replace(os.sep, "/"),
               stage_cb=lambda nm: progress(steps.get(nm, 0.6), desc=nm))
 
     progress(0.85, desc="rendering character + music")
@@ -627,7 +641,29 @@ def _share_html(species, vid_elem="resmp4"):
 
 
 # ---------- UI ----------
-CSS = ".model3d-h{height:340px!important}"
+CSS = """
+#workflow-tabs [role="tab"] {
+    position: relative;
+    padding: 9px 14px;
+    white-space: nowrap;
+}
+#workflow-tabs #root-tab-button { margin-inline-start: 18px; }
+#root-tab-button::before {
+    content: "";
+    position: absolute;
+    inset-inline-start: -10px;
+    top: 24%;
+    height: 52%;
+    border-inline-start: 1px solid var(--border-color-primary, #d9dde3);
+}
+@media (max-width: 650px) {
+    #workflow-tabs .tab-container > button { padding-inline: 4px; font-size: 13px; }
+    #workflow-tabs #root-tab-button { margin-inline-start: 6px; }
+    #root-tab-button::before { inset-inline-start: -4px; }
+}
+.gradio-container:has(:is(#root-tab-button, #arp-tab-button)[aria-selected="true"])
+:is(#capture-assets, #capture-status) { display: none !important; }
+"""
 
 with gr.Blocks(title="MoCapAnything V2 — End-to-End Motion Capture & Retargeting for Arbitrary Skeletons") as demo:
     gr.Markdown(
@@ -647,8 +683,8 @@ with gr.Blocks(title="MoCapAnything V2 — End-to-End Motion Capture & Retargeti
     dance_pick_idx = gr.State(None)
     active_tab = gr.State("mocap")
 
-    with gr.Tabs():
-      with gr.Tab("🎯 Mocap · Retarget") as tab_mocap:
+    with gr.Tabs(elem_id="workflow-tabs"):
+      with gr.Tab("动作捕捉" if not ZERO else "🎯 Mocap · Retarget", elem_id="capture-tab") as tab_mocap:
         with gr.Row():
             video_in = gr.Video(label="① Input video (upload / drag / pick a sample)", height=340,
                                 autoplay=True, loop=True)
@@ -668,7 +704,7 @@ with gr.Blocks(title="MoCapAnything V2 — End-to-End Motion Capture & Retargeti
                                   elem_id="resmp4", height=240, autoplay=True, loop=True, visible=False, scale=1)
             share_html = gr.HTML(visible=False)
 
-      with gr.Tab("💃 Dance Anything") as tab_dance:
+      with gr.Tab("舞蹈动捕" if not ZERO else "💃 Dance Anything", elem_id="dance-tab") as tab_dance:
         gr.Markdown("Dance video + music → **an animal / object performs the dance**. "
                     "Upload (or pick a **dance sample below** ⬇) → SAM finds the dancer → click the "
                     "person layer → pick a target character below → **Run dance**.")
@@ -685,7 +721,20 @@ with gr.Blocks(title="MoCapAnything V2 — End-to-End Motion Capture & Retargeti
             ddl_btn = gr.DownloadButton("⬇ Download", visible=False, scale=1)
         dshare_html = gr.HTML(visible=False)
 
-    with gr.Row():
+      if not ZERO:
+        with gr.Tab("Root 修复", elem_id="root-tab"):
+            from foot_root import setup_ui
+            root_selector, history_box, select_root = setup_ui(gr)
+        with gr.Tab("ARP 重定向", elem_id="arp-tab"):
+            from arp_export import setup_arp
+            arp_selector = setup_arp()
+
+        # Propagate captures, imported ZIPs and manual choices. Only user input
+        # in the ARP selector writes back, so programmatic updates cannot loop.
+        root_selector.change(lambda key: select_root(key)[0], root_selector, arp_selector, queue=False)
+        arp_selector.input(select_root, arp_selector, [root_selector, history_box], queue=False)
+
+    with gr.Row(elem_id="capture-assets"):
         with gr.Column(scale=1):
             gr.Markdown("**Sample videos** — pick a source, click a thumbnail")
             ex_ds = gr.Radio(choices=[(v["label"], k) for k, v in EXSET.items()],
@@ -700,7 +749,7 @@ with gr.Blocks(title="MoCapAnything V2 — End-to-End Motion Capture & Retargeti
             more_btn = gr.Button(f"▾ Load all {len(DSET['zoo']['gallery'])} targets", size="sm",
                                  visible=len(DSET["zoo"]["gallery"]) > GAL_DEFAULT)
 
-    status = gr.Markdown("Pick or upload a video, then a target species. Uploads run SAM2 to isolate the subject.")
+    status = gr.Markdown(elem_id="capture-status", value="Pick or upload a video, then a target species. Uploads run SAM2 to isolate the subject.")
 
     # tab switch re-targets the shared sample area
     tab_mocap.select(lambda: ("mocap", gr.update(value="wild")), outputs=[active_tab, ex_ds])
@@ -714,8 +763,20 @@ with gr.Blocks(title="MoCapAnything V2 — End-to-End Motion Capture & Retargeti
     dset.change(on_dset, inputs=[dset], outputs=[species_gallery, species_st, sel_md, more_btn])
     more_btn.click(load_more, inputs=[dset], outputs=[species_gallery, more_btn])
     species_gallery.select(on_species, inputs=[dset], outputs=[species_st, sel_md])
-    run_btn.click(run, inputs=[video_in, seg_ctx, subject_idx, dset, species_st],
-                  outputs=[skel_out, mesh_out, dl_btn, result_mp4, share_html])
+    if ZERO:
+        run_btn.click(run, inputs=[video_in, seg_ctx, subject_idx, dset, species_st],
+                      outputs=[skel_out, mesh_out, dl_btn, result_mp4, share_html])
+    else:
+        demo.load(lambda: select_root(), outputs=[root_selector, history_box], queue=False)
+
+        def run_and_select(video_path, seg_ctx, subject_idx, dset, species, progress=gr.Progress()):
+            result = run(video_path, seg_ctx, subject_idx, dset, species, progress=progress)
+            run_dir = os.path.dirname(result[2]["value"])
+            return (*result, *select_root(f"{species} · {os.path.basename(run_dir)}"))
+
+        run_btn.click(run_and_select, inputs=[video_in, seg_ctx, subject_idx, dset, species_st],
+                      outputs=[skel_out, mesh_out, dl_btn, result_mp4, share_html, root_selector, history_box],
+                      api_name="run")
 
     dance_video.change(dance_segment, inputs=[dance_video, dmax],
                        outputs=[dance_ctx, dcand_gallery, dstatus])
@@ -726,6 +787,7 @@ with gr.Blocks(title="MoCapAnything V2 — End-to-End Motion Capture & Retargeti
 
 def main():
     demo.queue(max_size=12).launch(
+        css=CSS,
         server_name=os.environ.get("APP_HOST", "0.0.0.0"),
         server_port=int(os.environ.get("APP_PORT", "7860")) if not ZERO else None,
         allowed_paths=[REPO, OUT, os.path.join(REPO, "demo"),
