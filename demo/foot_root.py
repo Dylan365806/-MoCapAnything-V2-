@@ -200,7 +200,7 @@ def move_glb(path, output, delta, fps=None):
     g.save_binary(str(output))
 
 
-def export_root(bvh, output, feet_text="", manual="", multi=False, repair="", *, states=None, fps=None):
+def export_root(bvh, output, feet_text="", manual="", multi=False, repair="", *, states=None, fps=None, root_hint=None, adjuster=None):
     species = bvh.parent.name.split("#")[0]
     mesh = bvh.with_name(species+"_mesh.glb")
     feet_text = feet_text or ""
@@ -212,7 +212,7 @@ def export_root(bvh, output, feet_text="", manual="", multi=False, repair="", *,
     note = ""
     if multi:
         from multi_paw import adjust, apply_animation
-        local,delta,segments,mask,final,note = adjust(mesh,feet,manual,repair,states=states)
+        local,delta,segments,mask,final,note = (adjuster or adjust)(mesh,feet,manual,repair,states=states,root_hint=root_hint,fps=fps)
     else:
         mask = support_mask(points,h,stature,manual)
         delta,segments = solve(points,h,mask)
@@ -311,6 +311,8 @@ def setup_ui(gr):
     with gr.Accordion("导入原始动捕 ZIP", open=False):
         uploaded = gr.File(label="原始动作 ZIP", file_types=[".zip"], type="filepath")
     downloads = gr.HTML(value=history(items[0] if items else None))
+    from source_motion import setup_source_review
+    setup_source_review(gr, run, downloads, history)
     with gr.Accordion("足骨与支撑设置", open=False):
         feet=gr.Textbox(label="四个足骨（左前、右前、左后、右后），逗号分隔",value=", ".join(DEFAULT_FEET))
         contacts=gr.Textbox(label="支撑帧（可选）",lines=4,info="留空自动估计。手工按四足顺序每足一行，例如 1-12,28-39；无支撑填 -。帧号从源动作第 1 帧起算。")
@@ -327,6 +329,8 @@ def setup_ui(gr):
         return None,None,""
     run.change(clear_result,outputs=[preview,download,report],queue=False)
     go.click(process,inputs=[run,feet,contacts,multi,repair],outputs=[preview,download,report,downloads],api_name="solve_foot_root")
+    from body_review import setup_body_review
+    setup_body_review(gr, run)
     from paw_review import setup_review
     setup_review(gr,run,feet)
     return run,downloads,choices

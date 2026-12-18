@@ -66,7 +66,8 @@ def experiment_links(run_dir):
     links=[]
     for f in files:
         original=f.parent==run_dir
-        title="下载原始动作 ZIP" if original else "下载修复结果 · "+datetime.fromtimestamp(f.stat().st_mtime).strftime("%m-%d %H:%M:%S")
+        label="下载原视频解析" if f.parent.name.startswith("root_source_") else "下载修复结果"
+        title="下载原始动作 ZIP" if original else label+" · "+datetime.fromtimestamp(f.stat().st_mtime).strftime("%m-%d %H:%M:%S")
         identifier=run_dir.name if original else run_dir.name+"_"+f.parent.name
         filename=html.escape(f.stem+"_"+identifier+".zip",quote=True)
         url="/gradio_api/file="+quote(f.resolve().as_posix(),safe="/:")

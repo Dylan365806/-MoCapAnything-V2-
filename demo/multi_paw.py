@@ -125,9 +125,58 @@ def detect(points,h,size):
     return candidate
 
 
-def fit_legs(local,offset,parent,names,feet,points,h,root,mask,size,sliding=None):
+def reachable_anchor(anchor, tracks, vertical, limit):
+    """Move one stance target minimally to fit the full XYZ correction budget."""
+    # A coordinate-wise constraint can still clip a diagonal reach on
+    # the final frame of a plant. Seek a shared XZ target in the overlap
+    # of the horizontal disks left after reserving the height correction.
+    points = tracks[:,[0,2]]
+    radius = np.sqrt(np.maximum(0., limit**2-vertical**2))
+    candidate = anchor[[0,2]]
+    for _ in range(12):
+        offsets = candidate-points
+        distances = np.linalg.norm(offsets,axis=1)
+        worst = np.argmax(distances-radius)
+        if distances[worst]-radius[worst] < 1.e-7:
+            anchor[[0,2]] = candidate
+            break
+        candidate = points[worst]+offsets[worst]*(radius[worst]/distances[worst])
+    return anchor
+
+
+def limb_anchor(anchor, tracks, up, limit, limb, length):
+    """Fit a common sole XZ that the whole leg can reach with the paw angle held."""
+    p=tracks[:,[0,2]]
+    q=p-limb[:,[0,2]]
+    dy=limb[:,1]-up
+    r=np.sqrt(np.maximum(0.,limit**2-up**2))
+    # The anatomical reach and the correction budget must hold together.
+    # Fall back to the previous target if no feasible improvement exists.
+    centers=np.vstack((p,q))
+    start=anchor[[0,2]]
+    residual=np.sqrt(np.sum((q-start)**2,axis=1)+dy**2).max()-length
+    if residual<=0:
+        return anchor
+    for relax in (0.,.25,.5,.75):
+        radii=np.r_[r,np.sqrt(np.maximum(0.,(length+relax*residual)**2-dy**2))]
+        if abs(dy).max()>length+relax*residual:continue
+        candidate=start.copy()
+        for _ in range(32):
+            vec=candidate-centers
+            dist=np.linalg.norm(vec,axis=1)
+            k=np.argmax(dist-radii)
+            if dist[k]-radii[k]<1.e-6:
+                anchor[[0,2]]=candidate
+                return anchor
+            candidate=centers[k]+vec[k]*(radii[k]/dist[k])
+    return anchor
+
+
+def fit_legs(local,offset,parent,names,feet,points,h,root,mask,size,sliding=None,swing=None,fps=None):
     world,pos=fk(local,offset,parent)
     tracks=points+root[:,None]
+    rapid = (swing is not None and len(root)>1 and
+             np.percentile(np.linalg.norm(np.diff(root[:,[0,2]],axis=0),axis=1),80)*(fps or 15.)>1.95*size)
     for k,name in enumerate(feet):
         foot=names.index(name)
         # Two proximal joints for front arms, three for hind hocks where available.
@@ -137,14 +186,45 @@ def fit_legs(local,offset,parent,names,feet,points,h,root,mask,size,sliding=None
             joints.append(node);node=parent[node]
         if not joints:raise ValueError(f"{name} 缺少可独立求解的腿链。")
         correction=np.zeros_like(root); active=mask[:,k]
+        limit=(.15 if swing is not None else .11)*size
         for s,e in ranges(active):
             anchor=np.median(tracks[s:e,k],axis=0)
+            if swing is not None:
+                # Keep both ends of a long plant inside the IK reach where possible.
+                lo,hi=tracks[s:e,k].min(0),tracks[s:e,k].max(0)
+                radius=np.maximum(.12*size,(hi-lo)*.5)
+                anchor=np.clip(anchor,hi-radius,lo+radius)
+                anchor=reachable_anchor(anchor,tracks[s:e,k],h[s:e,k]+root[s:e,1],limit)
+                if rapid:
+                    length=np.linalg.norm(offset[[foot,*joints[:-1]]],axis=1).sum()-.003*size
+                    limb=pos[s:e,foot]-pos[s:e,joints[-1]]
+                    anchor=limb_anchor(anchor,tracks[s:e,k],h[s:e,k]+root[s:e,1],limit,limb,length)
             correction[s:e]=anchor-tracks[s:e,k]
             correction[s:e,1]=-h[s:e,k]-root[s:e,1]
         if sliding is not None:
             glide=sliding[:,k]
             correction[glide,1]=-h[glide,k]-root[glide,1]
             active=active|glide
+        if swing is not None:
+            # A low swinging paw must not lift the entire rig off its stance feet.
+            # Limit only its height, without pinning the forward swing in XZ.
+            free = ~active
+            clearance = .035*size*gaussian_filter1d(swing[:,k].astype(float),.8)
+            lift = np.maximum(0.,clearance-h[:,k]-root[:,1])
+            correction[free,1] = np.maximum(lift,gaussian_filter1d(lift,.7))[free]
+            # Blend into/out of an anchor before applying joint limits. A glide
+            # constrains height softly, never requiring the paw to snap down.
+            pinned = mask[:,k]
+            glide = sliding[:,k]
+            correction[glide,1] = np.maximum(correction[glide,1],-.026*size)
+            for a,b in ranges(~pinned):
+                for i in range(a,b):
+                    left = max(0,1-(i-a+1)/4) if a else 0
+                    right = max(0,1-(b-i)/4) if b<len(root) else 0
+                    smooth = (left*correction[max(a-1,0)]+right*correction[min(b,len(root)-1)])
+                    correction[i] = (smooth+max(0,1-left-right)*correction[i])/max(1,left+right)
+                    correction[i,1] = max(correction[i,1],clearance[i]-h[i,k]-root[i,1])
+            active = active | (np.linalg.norm(correction,axis=1)>0)
         if not active.any():continue
         # Continue the boundary correction briefly into swing, tapering to zero.
         for s,e in (ranges(~active) if sliding is None else []):
@@ -152,7 +232,6 @@ def fit_legs(local,offset,parent,names,feet,points,h,root,mask,size,sliding=None
                 left=(max(0,1-(i-s+1)/3) if s else 0)
                 right=(max(0,1-(e-i)/3) if e<len(root) else 0)
                 correction[i]=left*correction[max(0,s-1)]+right*correction[min(len(root)-1,e)]
-        limit=.11*size
         correction*=np.minimum(1,limit/np.maximum(np.linalg.norm(correction,axis=1),1e-9))[:,None]
         target=points[:,k]+correction
         sole_offset=np.einsum('fij,fj->fi',world[:,foot].transpose(0,2,1),points[:,k]-pos[:,foot])
@@ -160,13 +239,28 @@ def fit_legs(local,offset,parent,names,feet,points,h,root,mask,size,sliding=None
         # Hold the paw's source orientation. The IK target is the ankle origin
         # implied by its desired sole position; only proximal joints may bend.
         ankle_goal=target-np.einsum('fij,fj->fi',old_foot_rot,sole_offset)
-        for _ in range(10):
+        if swing is not None:
+            reference = local[:,joints].copy()
+        for iteration in range(31 if rapid else 23 if swing is not None else 10):
+            if iteration == 18:
+                # Smooth the extra rotation only. Refit anchored XZ afterwards
+                # so the filter cannot turn a plant into a sliding contact.
+                relative = reference.transpose(0,1,3,2) @ local[:,joints]
+                corrections = R.from_matrix(relative.reshape(-1,3,3)).as_rotvec().reshape(len(root),-1,3)
+                smooth = gaussian_filter1d(corrections,.85,axis=0,mode="nearest")
+                local[:,joints] = reference @ R.from_rotvec(smooth.reshape(-1,3)).as_matrix().reshape(reference.shape)
             wr,pp=fk(local,offset,parent)
             jac=np.concatenate([np.cross(wr[:,j].transpose(0,2,1),
                                  (pp[:,foot]-pp[:,j])[:,None,:]).transpose(0,2,1) for j in joints],axis=2)
             trans=jac.transpose(0,2,1)
             error=ankle_goal-pp[:,foot]
-            step=trans@np.linalg.solve(jac@trans+(size*.045)**2*np.eye(3),error[:,:,None])
+            if rapid and 18<=iteration<25:
+                error *= mask[:,k,None]
+            elif iteration >= 18:
+                jac = jac[:,[0,2]]
+                trans = jac.transpose(0,2,1)
+                error = error[:,[0,2]]*mask[:,k,None]
+            step=trans@np.linalg.solve(jac@trans+(size*.045)**2*np.eye(jac.shape[1]),error[:,:,None])
             for l,j in enumerate(joints):
                 v=step[:,3*l:3*l+3,0]
                 v*=np.minimum(1,.075/np.maximum(np.linalg.norm(v,axis=1),1e-8))[:,None]
@@ -175,7 +269,7 @@ def fit_legs(local,offset,parent,names,feet,points,h,root,mask,size,sliding=None
         local[:,foot]=wr[:,parent[foot]].transpose(0,2,1)@old_foot_rot
 
 
-def adjust(mesh,feet,manual,repair,states=None):
+def adjust(mesh,feet,manual,repair,states=None,root_hint=None,fps=None):
     g=GLTF2().load(str(mesh))
     local,offset,parent,names=rig_tracks(g)
     p,h,size=sole_tracks(g,feet)
@@ -189,7 +283,12 @@ def adjust(mesh,feet,manual,repair,states=None):
     if states is not None:
         if states.shape!=mask.shape:raise ValueError("视频和动作帧数不符。")
         mask=states==2
-    if states is not None and not np.any(mask[1:] & mask[:-1]):
+    if root_hint is not None:
+        if states is None or root_hint.shape!=(len(p),3) or not np.isfinite(root_hint).all():
+            raise ValueError("视频求解结果与源动作不匹配。")
+        root=root_hint.copy()
+        segments=[(j,a,b) for j in range(4) for a,b in ranges(mask[:,j])]
+    elif states is not None and not np.any(mask[1:] & mask[:-1]):
         root=np.zeros((len(p),3))
         segments=[]
     else:
@@ -197,7 +296,9 @@ def adjust(mesh,feet,manual,repair,states=None):
     if states is None and not manual.strip():
         root=gaussian_filter1d(root,1.2,axis=0,mode="nearest")
         root[:,[0,2]]-=root[:1,[0,2]]
-    fit_legs(local,offset,parent,names,feet,p,h,root,mask,size,sliding=None if states is None else states==1)
+    fit_legs(local,offset,parent,names,feet,p,h,root,mask,size,
+             sliding=None if states is None else states==1,
+             swing=states==0 if root_hint is not None else None,fps=fps)
     needed=np.maximum(0,-mesh_floor(g,local,offset,parent,root))
     root[:,1]+=np.maximum(needed,gaussian_filter1d(needed,.8))
     apply_animation(g,local,root)

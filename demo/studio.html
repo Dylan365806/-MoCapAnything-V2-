@@ -1,0 +1,87 @@
+<!doctype html>
+<html lang="zh-CN">
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Sirius · 动作工作台</title>
+<style>
+:root{font:14px/1.5 -apple-system,BlinkMacSystemFont,"SF Pro Text","PingFang SC","Microsoft YaHei UI",sans-serif;color:#1d1d20;background:#f4f4f7;--line:#e5e5eb;--blue:#0668dc;--soft:#686870;--active:#eaf2ff}
+*{box-sizing:border-box}body{margin:0}button,select,input{font:inherit;color:inherit;accent-color:var(--blue)}button,a,select,summary{cursor:pointer}button,a{text-decoration:none;color:var(--blue);font-weight:500}button{border:0;background:none;min-height:36px;padding:7px 12px;border-radius:12px;transition:background .14s}button:hover,a:hover{background:#eeeef4}button:disabled{opacity:.42;cursor:default}button:active:enabled{transform:scale(.98)}:focus-visible{outline:3px solid #84b7ff;outline-offset:2px}[hidden]{display:none!important}
+h1,h2,h3,p,figure{margin:0}h1{font-size:23px;letter-spacing:-.6px;line-height:1.4;overflow-wrap:anywhere}h2{font-size:18px;letter-spacing:-.35px}h3{font-size:14px}small,.muted{color:var(--soft);font-size:13px}main,.bar{max-width:1440px;margin:auto;padding:0 clamp(14px,3.7vw,60px)}
+header{background:#ffffffed;border-bottom:1px solid #e6e6ea}.bar,.row,.spaced,.tools{display:flex;align-items:center;gap:10px;flex-wrap:wrap}.bar{min-height:74px;justify-content:space-between;gap:16px}.brand{display:flex;align-items:center;font-size:20px;letter-spacing:-.6px;gap:9px;font-weight:650}.brand svg{width:32px;height:32px}.steps,.seg{display:flex;background:#ededf1;padding:4px;border-radius:14px;gap:3px}.steps button,.seg button{flex:1;white-space:nowrap;color:#60606b;min-height:32px;border-radius:10px;line-height:1.25}.steps button{padding:10px clamp(8px,2vw,29px)}.steps b{font:600 13px system-ui;margin-right:7px}.steps button[aria-current=step],.seg button[aria-pressed=true]{background:white;color:#1d1d20;box-shadow:0 1px 4px #16162920;font-weight:600}.steps button[aria-current=step] b{color:var(--blue)}.bar a{padding:8px;border-radius:10px;color:#575765}.spaced{justify-content:space-between}.tools{gap:4px}
+.title{margin:24px 0 18px}.title small{display:block;margin-top:4px}.primary{background:#076ce3;color:white;font-weight:600;padding:11px 19px;border-radius:15px}.primary:hover{background:#035abe}.quiet{background:#e9e9ef;color:#282830}.quiet:hover{background:#dddde6}.panel{border-radius:23px;background:#fff;box-shadow:0 1px 4px #17174008;min-width:0}.layout{display:grid;gap:18px;grid-template-columns:minmax(0,1fr) 300px;align-items:start}.side{padding:19px;display:grid;gap:15px}.wide{width:100%}.field{display:grid;gap:6px;font-size:13px;color:#5a5b68}select,input[type=number]{background:#f2f2f6;color:#22232a;max-width:100%;width:100%;border:1px solid transparent;padding:9px 10px;border-radius:11px;min-height:39px;font-size:14px}select{white-space:nowrap;text-overflow:ellipsis}#history{width:clamp(205px,24vw,350px);background:#fff}#version{width:192px}.pair{display:grid;grid-template-columns:1fr 1fr;gap:9px}.drop{display:grid;place-content:center;text-align:center;min-height:375px;border:1px dashed #c9cbd7;border-radius:18px;background:#fafafd;cursor:pointer;padding:24px;justify-items:center;gap:12px}.drop b{font-size:18px}.drop svg{width:58px}.drop.over{background:var(--active)}.mainpane{padding:18px}video{width:100%;max-height:480px;border-radius:15px;background:#17181a;display:block}.watch{overflow:hidden;padding:15px}.views{display:grid;grid-template-columns:1fr 1fr;gap:10px}.views figure{min-width:0}.views canvas{width:100%;aspect-ratio:16/10;display:block;background:#f0f1f6;border-radius:15px;touch-action:none}#photo.mark{cursor:crosshair}#pose{cursor:grab}#pose:active{cursor:grabbing}figcaption{display:flex;justify-content:space-between;gap:8px;align-items:center;margin:1px 3px 9px;font-size:13px;color:#555662}figcaption button{padding:0 5px;min-height:24px;font-size:12px}#player{margin:12px 0;gap:6px;font-variant-numeric:tabular-nums}.transport{display:flex;align-items:center;gap:2px}.transport button{color:#32333a;display:grid;place-items:center;padding:6px 9px}.transport svg{width:17px;height:17px;fill:currentColor}#play{width:37px;height:37px;background:#f1f2f6;border-radius:50%}#rate{width:74px;padding:4px;min-height:31px}#frameNo{width:73px;padding:4px 6px;min-height:31px}label.check{font-size:13px;display:flex;align-items:center;gap:6px}input[type=checkbox]{width:16px;height:16px;margin:0}
+#scrub{width:100%;margin:0;height:22px}.timeline{display:grid;grid-template-columns:44px 1fr;gap:7px 4px;align-items:center;font-size:12px;color:#60616d;margin-top:8px}.lane{display:block;width:100%;padding:0;height:18px;min-height:0;position:relative;background:#eeeef3;border-radius:6px;overflow:hidden;cursor:crosshair;touch-action:none}.lane.sel{box-shadow:0 0 0 2px #91bdfc}.lane span,.lane i,.lane em{position:absolute;top:0;bottom:0;pointer-events:none}.lane i{background:#22232c;width:2px}.lane em{background:#fff6;border:1px dashed #303038}.legend{font-size:12px;color:#686974;display:flex;gap:14px;flex-wrap:wrap;margin:13px 0 2px 48px}.legend span:before{content:"";display:inline-block;width:10px;height:10px;border-radius:3px;background:var(--c);margin-right:5px}.entry{display:grid;gap:12px}.seg button{font-size:13px;padding:7px 6px}.cut{border-top:1px solid var(--line);padding-top:13px}details>summary{font-size:14px;line-height:28px}details[open]>summary{margin-bottom:8px}.note{font-size:13px;color:var(--soft);line-height:1.7}.links{display:flex;align-items:center;gap:12px;flex-wrap:wrap;font-size:13px;margin-top:14px}.links a{padding:5px 0}.banner{color:#4f5360;font-size:13px;line-height:1.6;white-space:pre-line;overflow-wrap:anywhere}.banner.warn,#status.error{color:#99440c}.info{background:#f5f5f8;padding:12px 14px;border-radius:14px}.stepfoot{margin:15px 0 28px}.stepfoot>button{padding-left:0}.lineitem{display:flex;gap:8px;align-items:center;justify-content:space-between}.lineitem button{font-size:13px;padding:0 6px;min-height:28px}.side h2{font-size:17px}.choices{display:grid;grid-template-columns:1fr 1fr;gap:6px}.choices button{font-size:13px;background:#f3f3f7;color:#454551}.choices button[aria-pressed=true]{background:#e4eeff;color:#0056bc;box-shadow:inset 0 0 0 1px #92bafa}.links a:hover{text-decoration:underline}.busy #status:before{content:"";display:inline-block;width:12px;height:12px;vertical-align:-2px;border:2px solid #91bfff;border-top-color:#005bd3;border-radius:50%;animation:spin .85s linear infinite;margin-right:8px}@keyframes spin{to{transform:rotate(1turn)}}#status{white-space:pre-wrap;overflow-wrap:anywhere;max-width:900px}#status:empty{display:none}#status:not(:empty){background:#fff;padding:11px 16px;border-radius:13px;margin-bottom:14px;font-size:13px}#infoLine{font-variant-numeric:tabular-nums}#summary{white-space:pre-line;overflow-wrap:anywhere}#sourceName{overflow-wrap:anywhere}.selectbox{min-width:0}.sourceBadge{color:#5d606d;font-size:13px}.statehint{color:#005bc3;font-size:13px}
+@media(max-width:1000px){.layout{grid-template-columns:minmax(0,1fr) 266px;gap:12px}.side{padding:15px}.bar{gap:10px}.steps button{padding:10px}.watch{padding:12px}}
+@media(max-width:840px){.layout{grid-template-columns:1fr}.bar{padding-top:10px;padding-bottom:10px}.steps{order:3;width:100%}.title{margin:16px 0}.views{gap:6px}.side{gap:12px}.drop{min-height:230px}#history{width:100%}.title>.row{width:100%}#version{max-width:100%}.title h1{font-size:20px}}
+@media(max-width:520px){.steps button{font-size:12px;padding:9px 1px}.steps b{display:none}.views{grid-template-columns:1fr}.views canvas{aspect-ratio:2.05}.legend{margin-left:0;gap:9px}.row{gap:6px}.watch{padding:10px}.primary{width:100%}select,input[type=number]{font-size:16px}.title>.row>*{flex-grow:1}.title>.row>#version{width:100%}.seg button{min-height:40px}}
+</style>
+<header><div class="bar">
+<div class="brand"><svg viewBox="0 0 32 32" aria-hidden="true"><rect width="32" height="32" rx="9" fill="#096be4"/><path d="M6 21L13 12L20 19L26 9" stroke="white" stroke-width="2.1" fill="none"/><g fill="white"><circle cx="6" cy="21" r="2.3"/><circle cx="13" cy="12" r="2.3"/><circle cx="20" cy="19" r="2.3"/><circle cx="26" cy="9" r="2.3"/></g></svg>Sirius</div>
+<nav class="steps" aria-label="工作流"><button data-page="1"><b>1</b>导入生成</button><button data-page="2"><b>2</b>骨骼优化</button><button data-page="3"><b>3</b>Sirius 重定向</button></nav>
+<a href="/classic/" target="_blank" rel="noopener">原版工具 ↗</a></div></header>
+<main>
+<div class="spaced title"><div><h1 id="title">导入动作视频</h1><small id="infoLine">选择新视频，或继续编辑已有动作</small></div>
+<div class="row"><select id="history" aria-label="已有动作"></select><select id="version" hidden aria-label="动作版本"></select></div></div>
+<div id="status" role="status"></div>
+<div class="layout">
+<section id="importer" class="panel mainpane">
+<label id="drop" class="drop" for="file"><svg viewBox="0 0 60 56" aria-hidden="true"><rect x="5" y="9" width="46" height="34" rx="9" fill="#e3ecff" stroke="#94b8f6" transform="rotate(-9 28 24)"/><rect x="10" y="12" width="46" height="35" rx="8" fill="white" stroke="#417fdf" stroke-width="2"/><path fill="#1269db" d="M29 22l12 7-12 8z"/></svg><b>拖入视频或点击选择</b><small>MP4、MOV、AVI、WebM 等</small></label>
+<input type="file" id="file" accept="video/*" hidden>
+<video id="movie" controls muted playsinline hidden></video>
+<div class="spaced links"><span id="fileLabel">本地处理</span><button id="change">选择视频</button></div>
+</section>
+<section class="panel watch" id="watch" hidden>
+<div class="views">
+<figure><figcaption><span id="sourceCaption">原片</span><span id="groundBadge"></span></figcaption><canvas id="photo" width="800" height="450" aria-label="原片与地面标定"></canvas></figure>
+<figure><figcaption><span id="poseCaption">骨架预览</span><button id="resetView">恢复侧视</button></figcaption><canvas id="pose" width="800" height="450" aria-label="可拖动旋转的三维骨架"></canvas></figure>
+</div>
+<div id="player" class="spaced"><div class="row"><div class="transport">
+<button id="prev" aria-label="上一帧"><svg viewBox="0 0 20 20"><path d="M3 3h2v14H3zm13 0L6 10l10 7z"/></svg></button>
+<button id="play" aria-label="播放"><svg viewBox="0 0 20 20"><path id="playIcon" d="M5 2l13 8-13 8z"/></svg></button>
+<button id="next" aria-label="下一帧"><svg viewBox="0 0 20 20"><path d="M15 3h2v14h-2zM4 3l10 7-10 7z"/></svg></button></div>
+<select id="rate" aria-label="速度"><option value="1">1×</option><option value=".5">0.5×</option><option value=".25">0.25×</option></select>
+<label for="frameNo">原片帧</label><input id="frameNo" type="number" min="1"></div>
+<label class="check"><input id="com" type="checkbox" checked>估算质心</label></div>
+<div id="timeline" class="timeline"><span>进度</span><input id="scrub" aria-label="同步进度" type="range" min="0" step="1" value="0"></div>
+<div class="legend"><span style="--c:#3884e9">支撑</span><span style="--c:#e2e9f3">摆动</span><span style="--c:#ffb340">过渡</span><span style="--c:#a5a5af">待核</span></div>
+<div class="links"><a id="zip">下载动作包</a><a id="csv">逐帧数据</a><button id="compare">对比原始骨架</button></div>
+</section>
+<aside class="side panel" id="uploadOps">
+<h2>生成设置</h2><div class="spaced"><span>目标骨架</span><b>Dog</b></div>
+<div class="pair"><label class="field">起始帧<input type="number" min="1" value="1" id="first"></label><label class="field">结束帧<input type="number" min="1" id="last" placeholder="片尾"></label></div>
+<label class="check"><input id="sam" type="checkbox" checked>自动分离主体</label>
+<p class="note">默认跟踪首选主体。多人或多动物画面可在原版工具中手动选择。</p>
+<button class="primary" id="generate" disabled>生成动作骨骼</button></aside>
+<aside class="side panel" id="editOps" hidden>
+<div class="spaced"><h2>骨骼优化</h2><span id="method" class="sourceBadge"></span></div>
+<div class="seg" id="modes"><button data-mode="review" aria-pressed="true">预览</button><button data-mode="ground">标定地面</button><button data-mode="contact">接触帧</button></div>
+<div class="entry" id="review">
+<div id="reviewText" class="banner"></div><div id="issues"></div>
+</div>
+<div class="entry" id="ground" hidden>
+<p class="note">在原片中沿脚爪落地处点两下，尽量拉开左右距离。拖动端点微调。地面线用于整段固定机位。</p>
+<div class="lineitem"><span id="pointCount"></span><button id="clearGround">恢复自动地面</button></div></div>
+<div class="entry" id="contact" hidden>
+<p class="note">在足迹条上拖选区间，或输入原片帧号。</p>
+<div class="choices" id="paws"></div>
+<div class="pair"><label class="field">起始帧<input type="number" id="from"></label><label class="field">结束帧<input type="number" id="to"></label></div>
+<div class="choices" id="marks"></div>
+<button class="quiet" id="apply">添加区间</button></div>
+<div class="spaced cut" id="draft" hidden><span class="statehint" id="draftLabel"></span><button id="undo">撤销</button></div>
+<details class="cut" id="adv"><summary>高级设置</summary><div class="entry"><label class="field">求解方式<select id="strategy"><option value="auto">自动选择</option><option value="keep">沿用当前接触帧</option><option value="base">通用 V5</option><option value="rise">坐姿起身</option><option value="walk">连续步态</option></select></label>
+<label class="field">机位<select id="camera"><option>自动判断</option><option>固定机位</option><option>跟随机位</option><option>原地循环</option></select></label>
+</div></details>
+<details class="cut"><summary>诊断详情</summary><small id="summary"></small></details>
+<button class="primary" id="solve">一键优化</button><button class="quiet" id="transfer">使用此版重定向 →</button>
+</aside>
+<aside class="side panel" id="rigOps" hidden><h2>重定向</h2>
+<div class="banner info" id="sourceName"></div>
+<label class="field">目标骨架<select id="rig"><option value="sirius">Sirius · 四腿渐进过渡</option><option value="sirius-head">Sirius · 头部旋转跟随</option><option value="arp">兼容导出 · P8SU ARP</option></select></label>
+<p class="note" id="rigNote">使用选定版本的位移和四爪时段，生成独立 Blender 工程。</p>
+<button id="bake" class="primary">生成 Sirius 动作</button>
+<div class="entry" id="downloads" hidden><a id="blend">下载 Blender 工程</a><a id="report">下载检查报告</a><p id="rigResult" class="banner"></p></div>
+</aside>
+</div>
+<div class="spaced stepfoot"><button id="back" hidden>‹ 上一步</button><span id="footnote" class="muted">Sirius · 本机动捕</span></div>
+</main>
+<script src="/studio.js"></script>
+</html>

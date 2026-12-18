@@ -18,6 +18,8 @@ import glob
 import time
 import shutil
 import zipfile
+import logging
+from pathlib import Path
 
 # Silence the harmless asyncio event-loop GC noise on ZeroGPU / gradio SSR
 # ("Exception ignored in BaseEventLoop.__del__ … ValueError: Invalid file descriptor: -1").
@@ -384,7 +386,7 @@ def load_example(exname, active, evt: gr.SelectData):
 
 # ---------- Mocap / Retarget ----------
 @spaces.GPU(duration=120)
-def run(video_path, seg_ctx, subject_idx, dset, species, progress=gr.Progress()):
+def run(video_path, seg_ctx, subject_idx, dset, species, progress=gr.Progress(), *, source_pass=None):
     if not video_path:
         raise gr.Error("Pick or upload a video first.")
     d = DSET[dset]
@@ -422,6 +424,17 @@ def run(video_path, seg_ctx, subject_idx, dset, species, progress=gr.Progress())
         with open(os.path.join(work, "paw_timing.json"), "w", encoding="utf-8") as timing:
             json.dump({"fps": rate, "frames": count}, timing)
 
+    if source_pass is not None:
+        # Preserve uncropped frame evidence before inference normalizes the subject.
+        from source_motion import observe
+        progress(0.13, desc="测量原视频轮廓、足端、镜头与重复帧")
+        try:
+            files = sorted(Path(frames_dir).glob("*.png"))
+            source_pass["observations"] = observe(files, rate if count == len(files) else None)
+        except Exception as exc:
+            logging.exception("Skipping source measurement")
+            source_pass["error"] = str(exc)
+
     progress(0.15, desc="fetching character")
     base = d["base"]
     if _ensure_character(base, d["char_sub"], species) is None:
@@ -456,8 +469,9 @@ def run(video_path, seg_ctx, subject_idx, dset, species, progress=gr.Progress())
     mesh_glb = next(iter(glob.glob(os.path.join(out_root, "**", "*_mesh.glb"), recursive=True)), None)
     skel_glb = next(iter(glob.glob(os.path.join(out_root, "**", "*_skeleton.glb"), recursive=True)), None)
     if not (mesh_glb and skel_glb):
-        mesh_glb = os.path.join(work, f"{species[:16]}_mesh.glb")
-        skel_glb = os.path.join(work, f"{species[:16]}_skeleton.glb")
+        folder = os.path.dirname(bvh) if not ZERO and species == "Dog" else work
+        mesh_glb = os.path.join(folder, f"{species[:16]}_mesh.glb")
+        skel_glb = os.path.join(folder, f"{species[:16]}_skeleton.glb")
         export_skinned_glb(bvh, char, mesh_glb, skel_glb, fps=15, validate=False)
 
     # share clip: Blender _final.mp4 when available, else the synced composite
@@ -488,7 +502,8 @@ def run(video_path, seg_ctx, subject_idx, dset, species, progress=gr.Progress())
                 z.write(g, os.path.basename(g))
         if clip:
             z.write(clip, os.path.basename(clip))
-    progress(1.0, desc="done")
+    if source_pass is None:
+        progress(1.0, desc="done")
     return (skel_glb, mesh_glb, gr.update(value=zpath, visible=True),
             gr.update(value=clip, visible=bool(clip)),
             gr.update(value=_share_html(species), visible=True))
@@ -695,12 +710,22 @@ with gr.Blocks(title="MoCapAnything V2 — End-to-End Motion Capture & Retargeti
         subj_gallery = gr.Gallery(label="① b — SAM subject layers: click the subject to track (uploads)",
                                   columns=8, height=150, object_fit="contain",
                                   allow_preview=False, visible=False)
+        if not ZERO:
+            from source_motion import MODES, finish_capture
+            source_mode = gr.Dropdown(MODES, value=MODES[0], label="原视频运动解析 · Dog",
+                info="仅 Dog 启用。单镜头跟拍请先选择 SAM 主体。可在 Root 修复页复核支撑、标定步幅。")
         with gr.Row():
             run_btn = gr.Button("🚀 Run", variant="primary", scale=2)
             sel_md = gr.Markdown("No target selected")
-            dl_btn = gr.DownloadButton("⬇ Download (npy + BVH + glb)", visible=False, scale=2)
+            dl_btn = gr.DownloadButton("⬇ Download (npy + BVH + glb)" if ZERO else "下载原始动作 ZIP", visible=False, scale=2)
+            if not ZERO:
+                motion_download = gr.DownloadButton("下载带位移的动作包", visible=False, scale=2)
+        if not ZERO:
+            with gr.Row():
+                motion_video = gr.Video(label="原片对齐与四足接触", visible=False, interactive=False, height=340)
+                motion_report = gr.Textbox(label="运动解析结果", visible=False, interactive=False)
         with gr.Row():
-            result_mp4 = gr.Video(label="🎬 Shareable clip — input | skeleton | mesh (synced, camera view)",
+            result_mp4 = gr.Video(label="🎬 Shareable clip — input | skeleton | mesh (synced, camera view)" if ZERO else "原始预测 · 输入 / 骨架 / 网格",
                                   elem_id="resmp4", height=240, autoplay=True, loop=True, visible=False, scale=1)
             share_html = gr.HTML(visible=False)
 
@@ -769,13 +794,33 @@ with gr.Blocks(title="MoCapAnything V2 — End-to-End Motion Capture & Retargeti
     else:
         demo.load(lambda: select_root(), outputs=[root_selector, history_box], queue=False)
 
-        def run_and_select(video_path, seg_ctx, subject_idx, dset, species, progress=gr.Progress()):
-            result = run(video_path, seg_ctx, subject_idx, dset, species, progress=progress)
+        def run_and_select(video_path, seg_ctx, subject_idx, dset, species, mode=MODES[0], progress=gr.Progress()):
+            measured = {} if species == "Dog" and mode != MODES[-1] else None
+            result = list(run(video_path, seg_ctx, subject_idx, dset, species,
+                              progress=progress, source_pass=measured))
             run_dir = os.path.dirname(result[2]["value"])
-            return (*result, *select_root(f"{species} · {os.path.basename(run_dir)}"))
+            key = f"{species} · {os.path.basename(run_dir)}"
+            package = preview = note = None
+            if measured is not None:
+                progress(0.94, desc="联合求解支撑、身体位移与近似质心，验证回投影")
+                try:
+                    if "error" in measured:
+                        raise ValueError(measured["error"])
+                    root, note, _ = finish_capture(key, measured["observations"], mode)
+                    result[:2] = [str(next(root.glob("*_"+name+".glb"))) for name in ("skeleton", "mesh")]
+                    package = str(next(root.glob("*.zip")))
+                    preview = str(root / "source_review.mp4")
+                    note = "上方 3D 已应用解析位移。可在 Root 修复中复核。\n" + note
+                except Exception as exc:
+                    logging.exception("Keeping raw capture for %s", key)
+                    note = f"已保留原始预测，未应用解析位移。{exc}"
+                progress(1.0, desc="完成")
+            extra = [gr.update(value=v, visible=bool(v)) for v in (package, preview, note)]
+            return (*result, *select_root(key), *extra)
 
-        run_btn.click(run_and_select, inputs=[video_in, seg_ctx, subject_idx, dset, species_st],
-                      outputs=[skel_out, mesh_out, dl_btn, result_mp4, share_html, root_selector, history_box],
+        run_btn.click(run_and_select, inputs=[video_in, seg_ctx, subject_idx, dset, species_st, source_mode],
+                      outputs=[skel_out, mesh_out, dl_btn, result_mp4, share_html, root_selector, history_box,
+                               motion_download, motion_video, motion_report],
                       api_name="run")
 
     dance_video.change(dance_segment, inputs=[dance_video, dmax],
@@ -786,6 +831,10 @@ with gr.Blocks(title="MoCapAnything V2 — End-to-End Motion Capture & Retargeti
 
 
 def main():
+    host=os.environ.get("APP_HOST", "127.0.0.1")
+    if not ZERO and host in ("127.0.0.1", "localhost", "::1") and os.environ.get("SIRIUS_CLASSIC")!="1":
+        from studio_routes import serve
+        return serve(sys.modules[__name__],int(os.environ.get("APP_PORT", "7860")),host)
     demo.queue(max_size=12).launch(
         css=CSS,
         server_name=os.environ.get("APP_HOST", "0.0.0.0"),
